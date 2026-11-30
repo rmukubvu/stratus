@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -101,6 +102,9 @@ func runAdvise(ctx context.Context, c ControlClient, endpoint string, args []str
 		if *out == "" {
 			fmt.Fprint(stdout, md)
 			return nil, nil
+		}
+		if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+			return nil, err
 		}
 		if err := os.WriteFile(*out, []byte(md), 0o644); err != nil {
 			return nil, err

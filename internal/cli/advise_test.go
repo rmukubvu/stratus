@@ -96,6 +96,15 @@ func TestAdviseADRPrintsMarkdownOrWritesAFile(t *testing.T) {
 	}
 }
 
+func TestAdviseADRCreatesTheFoldersItWritesInto(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "docs", "adr", "0001-order-events.md")
+	code, _, stderr := run(t, &fakeControl{}, "advise", "adr", "adr-1", "--out", out)
+	raw, _ := os.ReadFile(out)
+	if code != 0 || string(raw) != "# ADR adr-1\n" {
+		t.Fatalf("code %d file %q stderr %q", code, raw, stderr)
+	}
+}
+
 func TestAdviseAskAsksPendingQuestionsKeepsDefaultsForBlankLinesAndPrintsTheRanking(t *testing.T) {
 	fake := &fakeControl{bodies: map[string]string{
 		"advise-start": `{"id":"adr-1","title":"Order events","pending_questions":[
