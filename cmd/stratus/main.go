@@ -171,6 +171,8 @@ Control a running Stratus (for CI and agents; output is JSON):
   stratus diagnose [--since 5m]         Explain recent failures (cause, next step)
   stratus advise ask messaging          Pick AWS services for a workload: questions, ranked options, an ADR
   stratus advise start|answer|assess|decide|adr|show|list   The same, step by step (see stratus advise)
+  stratus advise prove <decision>       Drive each candidate with k6 under AWS's quotas
+  stratus advise terraform <decision>   Terraform per option; --deploy applies it to Stratus and destroys it
   stratus clock [status]                Show the emulator clock every service reads time from
   stratus clock advance <30m|RFC3339>   Move it forward instead of sleeping; fires due schedules
   stratus clock freeze|resume           Hold the clock still, or let it run again
