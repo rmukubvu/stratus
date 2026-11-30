@@ -107,7 +107,8 @@ Which operations each service implements is listed in
 models; anything else answers `501 NotImplemented`. `stratus check` scans a
 codebase for the AWS calls it makes and lists the ones Stratus lacks, with
 file and line, before you run anything. Requests that break AWS's input
-constraints get AWS's own validation error. See
+constraints get AWS's own validation error (on by default; turn it off with
+`--validation off` or `STRATUS_VALIDATION=off`). See
 [docs/operation-catalogue.md](docs/operation-catalogue.md).
 
 How close each service is to real AWS is measured with AWS's own fidelity
@@ -168,7 +169,7 @@ There is also a runnable example for:
 
 - `API Gateway -> TypeScript Lambda -> DynamoDB`
 
-See [examples/typescript-httpapi-dynamodb/README.md](/Users/robson/awsdev/stratus-git/examples/typescript-httpapi-dynamodb/README.md).
+See [examples/typescript-httpapi-dynamodb/README.md](examples/typescript-httpapi-dynamodb/README.md).
 
 ## Pulumi
 
@@ -220,7 +221,8 @@ Current boundary:
    - `bbolt` for metadata and control-plane state
    - filesystem blobs for larger payloads such as S3 objects and Lambda code
 4. Execution
-   - Docker-backed Lambda runtime
+   - Docker-backed Lambda runtime on AWS's Lambda base images
+   - real engines in Docker for RDS, ElastiCache and MSK
    - warm container reuse
    - local execute-api path for API Gateway-backed flows
 5. Validation
@@ -233,7 +235,9 @@ Important implementation points:
 
 - The HTTP layer classifies requests before dispatch.
 - Services own semantics; transport adapters stay thin.
-- Auth is permissive in local mode. Missing auth is accepted by default.
+- Auth is permissive by default: missing or unsigned auth is accepted.
+  Signature checking (`STRATUS_SIGV4`) and IAM enforcement (`STRATUS_IAM`)
+  are opt-in.
 - Unsupported behavior should fail explicitly, not silently.
 
 ## Project Layout
@@ -261,8 +265,10 @@ Useful files when orienting yourself:
 
 ## Requirements
 
-- Go 1.25 or newer
-- Docker if you want Lambda execution
+- Go 1.25 or newer to build from source
+- Docker if you want Lambda execution or the RDS, ElastiCache and MSK engines
+- k6 for `stratus load run` and `stratus advise prove`, Terraform for
+  `stratus advise terraform`
 - AWS CLI for contract and smoke flows
 - Node.js for the CDK fixture
 - Java 17+ and Maven for the Java SDK fixture
@@ -287,8 +293,16 @@ Then run:
 stratus
 ```
 
-If you prefer building from source, or you are not using Homebrew, you can
-still build locally with Go as described below.
+On Linux and Windows (x86_64 and arm64), download the archive for your
+platform from [GitHub Releases](https://github.com/rmukubvu/stratus/releases/latest)
+and put `stratus` on your `PATH`. To build from source, see below.
+
+The control-API SDKs for test code are published as `stratus-emulator`:
+
+```bash
+npm install --save-dev stratus-emulator   # TypeScript / JavaScript
+pip install stratus-emulator              # Python
+```
 
 Under the hood this expects:
 
@@ -422,6 +436,8 @@ stratus wait                       # block until ready
 stratus snapshot save seeded       # capture state after seeding
 stratus snapshot restore seeded    # return to it before each test suite
 stratus reset s3 sqs               # clear selected services (or all)
+stratus clock advance 1h           # move the emulator clock instead of sleeping
+stratus clock freeze               # hold time still for a deterministic test
 ```
 
 Snapshots hard-link blobs, so they are fast and cheap even with large S3
@@ -448,7 +464,11 @@ In GitHub Actions:
 ```
 
 See [docs/ci.md](docs/ci.md) for seeding parallel jobs from one snapshot,
-orphan container cleanup and all action inputs.
+orphan container cleanup and all action inputs. The same page covers
+self-hosted, microVM (Firecracker) and Kubernetes runners, including runners
+in containers that share the host's Docker socket; a seeded Stratus serves
+its first request about 30 ms after it starts
+([cold boot benchmark](docs/benchmark.md#cold-boot-benchmark)).
 
 ## Chaos Testing
 
@@ -522,8 +542,10 @@ See [docs/limits.md](docs/limits.md).
 
 ## AI Coding Agents
 
-`stratus mcp` is an MCP server, so agents get health, reset, snapshots, chaos
-and plain-language diagnostics as tools:
+`stratus mcp` is an MCP server, so agents get health, reset, snapshots,
+chaos, limits, load runs, the clock, the SES inbox, DNS resolution,
+`stratus check` and coverage, architecture decisions and plain-language
+diagnostics as tools:
 
 ```sh
 claude mcp add stratus -- stratus mcp --start
@@ -534,12 +556,19 @@ Test code can use the [TypeScript](sdk/typescript/README.md) and
 [Python](sdk/python/README.md) SDKs, which add snapshot and chaos scopes that
 always clean up, plus pytest fixtures. See [docs/agents.md](docs/agents.md).
 
+Agents changing Stratus itself should read [AGENTS.md](AGENTS.md): which
+files to edit for each kind of change, the rules every service follows and
+how to test.
+
 ## Proof
 
 - [Test isolation benchmark](docs/benchmark.md): restoring a snapshot gets a
   suite back to its seeded state about 80x faster than rerunning setup,
   taking 200 tests from about 3 minutes of overhead to about 2 seconds.
   CI reruns it on every push.
+- [Cold boot benchmark](docs/benchmark.md#cold-boot-benchmark): from a new
+  process to serving a seeded snapshot in about 30 ms, or under a second
+  when the snapshot holds a PostgreSQL instance.
 - [Agent demo](examples/agent-demo/README.md): an agent loop over MCP that
   diagnoses a failing test, fixes it, and shows the fix holds under seeded
   throttling. CI replays it on every push.
@@ -604,7 +633,7 @@ Under the hood, the browser surface is backed by the operator API:
 
 The original portal v1 design notes are still documented in:
 
-- [`/Users/robson/awsdev/stratus-git/docs/portal-v1.md`](/Users/robson/awsdev/stratus-git/docs/portal-v1.md)
+- [docs/portal-v1.md](docs/portal-v1.md)
 
 ## AWS CLI Example
 
@@ -773,16 +802,21 @@ inside a key-value store.
 
 ## Lambda Execution Model
 
-Lambda is the only Docker-dependent part of the current runtime. The first-cut
-policy is intentionally simple:
+Lambda functions run in Docker on AWS's own base images:
 
-- sync invoke support
-- warm container reuse
-- host-enforced timeouts
-- stdout and stderr capture
+- synchronous and asynchronous invokes, plus SNS, EventBridge, Scheduler and
+  Step Functions targets
+- SQS, Kinesis and DynamoDB Streams event source mappings, with Lambda's
+  batching, retry and dead-letter semantics
+- warm container reuse, up to four containers per function by default
+  (`--lambda-containers`)
+- reserved and account concurrency, enforced under a limits profile
+- host-enforced timeouts, logs in CloudWatch Logs under `/aws/lambda/<function>`
+- execution-role credentials inside each container
 - cleanup on function delete and shutdown
 
-Core control-plane services still boot without Docker.
+Lambda, RDS, ElastiCache and MSK need Docker; every other service boots and
+works without it. See [docs/lambda.md](docs/lambda.md).
 
 ## Testing and Validation
 
@@ -835,7 +869,7 @@ with it.
 
 - service depth still varies; some services are control-plane-heavy
 - CloudFormation support is practical but not complete AWS parity
-- Docker is optional for startup but required for Lambda execution
+- Docker is optional for startup but required for Lambda, RDS, ElastiCache and MSK
 - the release claim should follow the contract and smoke suite, not raw service count
 
 ## Summary
