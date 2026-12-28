@@ -11,6 +11,7 @@ func TestParseMode(t *testing.T) {
 	}{
 		{name: "default dev", args: nil, mode: ModeDev, rest: nil},
 		{name: "explicit dev", args: []string{"dev", "--port", "9999"}, mode: ModeDev, rest: []string{"--port", "9999"}},
+		{name: "trimmed dev", args: []string{" dev ", "--port", "9999"}, mode: ModeDev, rest: []string{"--port", "9999"}},
 		{name: "explicit serve", args: []string{"serve", "--port", "9999"}, mode: ModeServe, rest: []string{"--port", "9999"}},
 		{name: "legacy flags means serve", args: []string{"--port", "9999"}, mode: ModeServe, rest: []string{"--port", "9999"}},
 		{name: "unknown command falls back to dev", args: []string{"sandbox"}, mode: ModeDev, rest: []string{"sandbox"}},
