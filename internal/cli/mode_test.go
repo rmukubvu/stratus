@@ -14,6 +14,7 @@ func TestParseMode(t *testing.T) {
 		{name: "explicit serve", args: []string{"serve", "--port", "9999"}, mode: ModeServe, rest: []string{"--port", "9999"}},
 		{name: "legacy flags means serve", args: []string{"--port", "9999"}, mode: ModeServe, rest: []string{"--port", "9999"}},
 		{name: "unknown command falls back to dev", args: []string{"sandbox"}, mode: ModeDev, rest: []string{"sandbox"}},
+		{name: "explicit check", args: []string{"check", "--json", "src"}, mode: ModeCheck, rest: []string{"--json", "src"}},
 	}
 
 	for _, tc := range tests {
